@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MySQL LLM Assistant</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: Inter, "Segoe UI", sans-serif;
+      color: #172033;
+      background: #f3f6fb;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+    main { width: min(100%, 760px); }
+    header { margin-bottom: 22px; }
+    .eyebrow { color: #5263d8; font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+    h1 { margin: 8px 0; font-size: clamp(28px, 5vw, 40px); letter-spacing: -.04em; }
+    header p { color: #667085; line-height: 1.6; margin: 0; }
+    .panel { background: white; border: 1px solid #e1e6ef; border-radius: 16px; box-shadow: 0 16px 40px #25365a12; padding: 24px; }
+    label { display: block; font-size: 13px; font-weight: 700; margin: 0 0 8px; }
+    select, textarea { width: 100%; border: 1px solid #d5dce8; border-radius: 10px; background: white; color: inherit; font: inherit; padding: 12px 14px; }
+    select:focus, textarea:focus, button:focus-visible { outline: 3px solid #5263d844; border-color: #5263d8; }
+    textarea { min-height: 120px; resize: vertical; line-height: 1.5; }
+    .field { margin-bottom: 18px; }
+    .hint { margin: 7px 0 0; color: #667085; font-size: 12px; line-height: 1.5; }
+    button { border: 0; border-radius: 10px; padding: 12px 18px; background: #3448c5; color: white; font: inherit; font-weight: 700; cursor: pointer; }
+    button:hover { background: #2639ac; }
+    button:disabled { cursor: wait; opacity: .65; }
+    .result { margin-top: 20px; padding: 18px; border-radius: 12px; background: #f7f8fc; border: 1px solid #e3e7f0; }
+    .result[hidden] { display: none; }
+    .result h2 { font-size: 15px; margin: 0 0 10px; }
+    #answer { line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #resultMeta { margin-top: 12px; color: #667085; font-size: 12px; }
+    .error { color: #a32132; }
+    @media (max-width: 520px) { body { padding: 16px; } .panel { padding: 18px; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="eyebrow">Groq · MySQL</div>
+      <h1>Ask your data</h1>
+      <p>Choose a table and ask a question in plain language. The answer is generated from that table's records.</p>
+    </header>
+    <section class="panel" aria-label="Ask a question about database records">
+      <form id="askForm">
+        <div class="field">
+          <label for="table">Data source</label>
+          <select id="table" name="table">
+            <option value="users">Users — student_db.users</option>
+            <option value="students">Students — student_db.students</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="question">Your question</label>
+          <textarea id="question" name="question" maxlength="1000" required placeholder="For example: How many students are in each course?"></textarea>
+          <p class="hint">Only approved columns are included; password fields are never sent. The selected records and your question are sent to Groq to generate the answer. Open this page through the FastAPI server, not VS Code Live Server.</p>
+        </div>
+        <button id="submitButton" type="submit">Ask Groq</button>
+      </form>
+      <section id="result" class="result" aria-live="polite" hidden>
+        <h2 id="resultTitle">Answer</h2>
+        <div id="answer"></div>
+        <div id="resultMeta"></div>
+      </section>
+    </section>
+  </main>
+  <script>
+    const form = document.getElementById("askForm");
+    const button = document.getElementById("submitButton");
+    const result = document.getElementById("result");
+    const resultTitle = document.getElementById("resultTitle");
+    const answer = document.getElementById("answer");
+    const resultMeta = document.getElementById("resultMeta");
+    const apiUrl = `http://${window.location.hostname || "127.0.0.1"}:8001/api/ask`;
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      button.disabled = true;
+      button.textContent = "Thinking...";
+      result.hidden = false;
+      resultTitle.textContent = "Working on your answer";
+      answer.textContent = "";
+      answer.className = "";
+      resultMeta.textContent = "";
+
+      try {
+        const response = await fetch(apiUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            table: document.getElementById("table").value,
+            question: document.getElementById("question").value
+          })
+        });
+        const responseText = await response.text();
+        let payload = null;
+        if (responseText) {
+          try {
+            payload = JSON.parse(responseText);
+          } catch {
+            payload = null;
+          }
+        }
+        if (!response.ok) {
+          const detail = (payload && payload.detail) || responseText.trim();
+          if (response.status === 404) {
+            throw new Error(`The API route was not found at ${apiUrl}. Start this FastAPI app on port 8001.`);
+          }
+          if (response.status === 405) {
+            throw new Error(`The server at ${apiUrl} does not accept POST requests. Start this project's FastAPI app on port 8001.`);
+          }
+          throw new Error(detail || `Server returned HTTP ${response.status}.`);
+        }
+        if (!payload || !payload.answer) {
+          throw new Error("The server returned an empty or invalid response. Check the FastAPI terminal for errors.");
+        }
+        resultTitle.textContent = "Answer";
+        answer.textContent = payload.answer;
+        resultMeta.textContent = `Based on ${payload.table}`;
+      } catch (error) {
+        resultTitle.textContent = "Could not answer";
+        if (error instanceof TypeError && /fetch/i.test(error.message)) {
+          answer.textContent = `Cannot connect to the API at ${apiUrl}. Start the FastAPI server on port 8001 and keep its terminal open.`;
+        } else {
+          answer.textContent = error.message || "An unexpected error occurred.";
+        }
+        answer.className = "error";
+      } finally {
+        button.disabled = false;
+        button.textContent = "Ask Groq";
+      }
+    });
+  </script>
+</body>
+</html>
